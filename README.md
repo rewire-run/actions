@@ -81,7 +81,7 @@ permissions: {}
 
 jobs:
   release-pr:
-    uses: rewire-run/actions/.github/workflows/release-pr.yaml@v1
+    uses: rewire-run/actions/.github/workflows/release-pr.yaml@v2
     with:
       private-repositories: rustdds # only if cargo needs private git deps
     secrets:
@@ -95,11 +95,14 @@ The release App needs **Contents** and **Pull requests** write on the repository
 
 ## Versioning
 
-Reference the major tag, `@v1`. It moves forward across compatible changes; releases are also tagged with the
-full `vX.Y.Z`. Avoid `@main` in release pipelines — it changes under you the moment this repo is pushed.
+Reference the major tag. It moves forward across compatible changes; releases are also tagged with the full
+`vX.Y.Z`. Avoid `@main` in release pipelines — it changes under you the moment this repo is pushed.
 
-Because every consumer pins `@v1`, moving that tag deploys to the whole organization at once. Test a change from
-a branch ref in one repository first, and never move `v1` in the same change that authors it.
+The actions are on `@v1`. `release-pr` is on `@v2`, since it stopped tagging releases; `v1` still points at the
+version that tags on merge, so a repository moves when it changes its own caller.
+
+Because consumers pin the major tag, moving it deploys to the whole organization at once. Test a change from a
+branch ref in one repository first, and never move a major tag in the same change that authors it.
 
 ## Development
 
