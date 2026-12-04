@@ -156,10 +156,13 @@ jobs:
             finish "No vX.Y.Z tag yet. Tag the first release by hand."
           fi
 
-          # git-cliff prints the latest tag again, with a warning, when no
-          # commit since it moves the version.
+          # When no commit since the tag moves the version, git-cliff warns
+          # and prints the newest release it still sees -- which is older than
+          # the tag when cliff.toml skips every commit of the releases since.
+          # So anything not past the tag means nothing to release.
           next=$(git-cliff --bumped-version 2>/dev/null)
-          if [ "${next}" = "${latest}" ]; then
+          newer=$(printf '%s\n%s\n' "${next#v}" "${latest#v}" | sort -V | tail -n1)
+          if [ "${newer}" = "${latest#v}" ]; then
             finish "Nothing to release since ${latest}."
           fi
 
