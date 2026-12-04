@@ -1,0 +1,180 @@
+name: release pr
+
+# Reusable: keeps one release PR open per repository and tags the release when
+# it merges. Call it on every push to the default branch:
+#
+#   on:
+#     push:
+#       branches: [main]
+#   jobs:
+#     release-pr:
+#       uses: rewire-run/actions/.github/workflows/release-pr.yaml@v1
+#       secrets: { ... }
+#
+# Each run does exactly one of two things:
+#
+# - The Cargo version has no tag yet: a release PR (or a hand bump) just merged.
+#   Push an annotated `vX.Y.Z` tag on that commit, and the repository's own
+#   tag-triggered release workflow takes it from there. Nothing here builds or
+#   publishes.
+# - Otherwise: ask git-cliff for the next version from the commits since the
+#   latest tag. If there is one, rebuild the release branch from scratch on top
+#   of this commit (bump the workspace version, refresh Cargo.lock) and open or
+#   update the PR. If there is nothing to bump, stop.
+#
+# Everything that writes is done with the release App's token, not GITHUB_TOKEN:
+# a push made with GITHUB_TOKEN starts no workflows, so the release PR would get
+# no CI and the tag would never trigger the release.
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: Branch the release PR is built on. Force-pushed on every run.
+        type: string
+        default: rewire/release
+      private-repositories:
+        description: >-
+          Private repositories in this organization that cargo must read, as a
+          comma- or newline-separated list of names. Needed because refreshing
+          Cargo.lock resolves the whole dependency graph.
+        type: string
+        default: ""
+    secrets:
+      RELEASE_APP_ID:
+        description: App that authors the release PR and pushes the tag. Needs Contents and Pull requests write.
+        required: true
+      RELEASE_APP_PRIVATE_KEY:
+        required: true
+      DEPS_APP_ID:
+        description: App that reads `private-repositories`. Required with it.
+        required: false
+      DEPS_APP_PRIVATE_KEY:
+        required: false
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  # git-cliff's defaults are 1.0 semver: in 0.x a feat bumps the minor and a
+  # break bumps to 1.0. Cargo's semver, and how this org has tagged, is that
+  # below 1.0 a break bumps the minor and everything else the patch.
+  GIT_CLIFF__BUMP__FEATURES_ALWAYS_BUMP_MINOR: "false"
+  GIT_CLIFF__BUMP__BREAKING_ALWAYS_BUMP_MAJOR: "false"
+  # Every cliff.toml skips `chore(deps)`, and without this a skipped commit is
+  # dropped even when breaking, so `chore(deps)!: move rustdds` bumped nothing.
+  GIT_CLIFF__GIT__PROTECT_BREAKING_COMMITS: "true"
+
+jobs:
+  release-pr:
+    name: release-pr
+    runs-on: ubuntu-latest
+    # Runs for the same repository queue rather than race on the branch or tag.
+    concurrency:
+      group: release-pr-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: token
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      # Full history: git-cliff walks back to the latest tag, and a shallow
+      # clone silently finds none.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ steps.token.outputs.token }}
+
+      - uses: rewire-run/actions/setup-rust@v1
+        with:
+          cache: "false"
+          private-repositories: ${{ inputs.private-repositories }}
+          app-id: ${{ secrets.DEPS_APP_ID }}
+          private-key: ${{ secrets.DEPS_APP_PRIVATE_KEY }}
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: git-cliff@2,cargo-edit
+
+      - name: Commit as the App
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "users/${SLUG}[bot]" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - name: Tag or open the release PR
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          # git-cliff reads it to link PRs in the notes.
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+          BRANCH: ${{ inputs.branch }}
+          BASE: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # One version for the whole workspace, as every repository here has.
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '
+            [.packages[].version] | unique
+            | if length == 1 then .[0]
+              else error("workspace members disagree on the version: \(.)") end')
+          latest=$(git tag --list 'v*' --sort=-v:refname \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+
+          if [ -z "${latest}" ]; then
+            echo "::notice::No vX.Y.Z tag yet. Tag the first release by hand."
+            exit 0
+          fi
+
+          if ! git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
+            newest=$(printf '%s\n%s\n' "${latest#v}" "${version}" | sort -V | tail -n1)
+            if [ "${newest}" != "${version}" ]; then
+              echo "::error::Cargo version ${version} is behind the latest tag ${latest} and has no tag of its own."
+              exit 1
+            fi
+            git tag -a "v${version}" -m "v${version}" "${GITHUB_SHA}"
+            git push origin "v${version}"
+            echo "::notice::Tagged v${version} on ${GITHUB_SHA}."
+            exit 0
+          fi
+
+          # git-cliff prints the latest tag again, with a warning, when no
+          # commit since it moves the version.
+          next=$(git-cliff --bumped-version 2>/dev/null)
+          if [ "${next}" = "${latest}" ]; then
+            echo "::notice::Nothing to release since ${latest}."
+            exit 0
+          fi
+
+          git switch -C "${BRANCH}"
+          cargo set-version --workspace "${next#v}"
+          cargo update --workspace
+          git commit -qam "chore(release): prepare for ${next}"
+          git push --force origin "${BRANCH}"
+
+          notes=$(git-cliff --unreleased --tag "${next}" --strip all)
+          {
+            echo "Releases \`${next}\` (from \`${latest}\`). Merging pushes the tag, and the tag runs this repository's release workflow."
+            echo
+            echo "${notes}"
+            echo
+            echo "<sub>Rebuilt on every push to \`${BASE}\` — edits to this branch or description are overwritten.</sub>"
+          } > "${RUNNER_TEMP}/body.md"
+
+          title="chore(release): prepare for ${next}"
+          pr=$(gh pr list --head "${BRANCH}" --base "${BASE}" --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -n "${pr}" ]; then
+            gh pr edit "${pr}" --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+          else
+            gh pr create --head "${BRANCH}" --base "${BASE}" \
+              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+          fi
