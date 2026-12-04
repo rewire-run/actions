@@ -37,6 +37,17 @@ inputs:
     description: Directory that artifacts are downloaded into.
     required: false
     default: artifacts
+  app-id:
+    description: >-
+      App ID of a GitHub App to publish the release as. With `private-key`, the
+      release is authored by that App's bot instead of `github-actions[bot]`.
+      Leave empty to publish with the workflow's token.
+    required: false
+    default: ""
+  private-key:
+    description: Private key of the GitHub App in `app-id`. Required with it.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -54,13 +65,25 @@ runs:
         path: ${{ inputs.artifact-path }}
         merge-multiple: true
 
+    # A release's author is whoever's token created it. GITHUB_TOKEN shows as
+    # `github-actions[bot]`; an App token shows as that App's bot. Scoped to
+    # this repository, which is all the release needs.
+    - if: inputs.app-id != ''
+      uses: actions/create-github-app-token@v2
+      id: app
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ github.event.repository.name }}
+
     - uses: orhun/git-cliff-action@v4
       id: changelog
       with:
         config: ${{ inputs.changelog-config }}
         args: --latest --strip header
       env:
-        GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ steps.app.outputs.token || github.token }}
 
     - uses: softprops/action-gh-release@v3
       with:
@@ -69,3 +92,4 @@ runs:
         files: ${{ inputs.files }}
         prerelease: ${{ inputs.prerelease }}
         generate_release_notes: false
+        token: ${{ steps.app.outputs.token || github.token }}
