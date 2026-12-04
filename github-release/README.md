@@ -49,6 +49,21 @@ the run produced no artifacts:
 Pair this with [`validate-tag`](../validate-tag) so an rc tag cannot reach the stable release workflow, and vice
 versa.
 
+## Publishing as a GitHub App
+
+A release is authored by whoever's token created it, and the workflow token shows as `github-actions[bot]`. Pass
+an App's credentials to publish as that App's bot instead — `rewire-code[bot]` for Rewire repositories:
+
+```yaml
+- uses: rewire-run/actions/github-release@v1
+  with:
+    app-id: ${{ secrets.REWIRE_CODE_APP_ID }}
+    private-key: ${{ secrets.REWIRE_CODE_PRIVATE_KEY }}
+```
+
+The App needs **Contents** write and must be installed on the repository. The token is scoped to the repository
+being released.
+
 ## Inputs
 
 | Input                | Required | Default          | Description                                            |
@@ -60,6 +75,8 @@ versa.
 | `checkout`           | no       | `true`           | Check out at full depth before generating the changelog.|
 | `download-artifacts` | no       | `true`           | Download and merge the run's artifacts first.           |
 | `artifact-path`      | no       | `artifacts`      | Directory artifacts are downloaded into.                |
+| `app-id`             | no       | —                | GitHub App to publish as. Empty uses the workflow token.|
+| `private-key`        | no       | —                | That App's private key. Required with `app-id`.         |
 
 ## Outputs
 
