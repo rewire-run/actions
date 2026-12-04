@@ -1,7 +1,9 @@
 name: release pr
 
-# Reusable: keeps one release PR open per repository and tags the release when
-# it merges. Call it on every push to the default branch:
+# Reusable: keeps one version-bump PR open per repository. Releasing stays a
+# manual step: merge the bump when you are ready, then push the `vX.Y.Z` tag,
+# and the repository's own tag-triggered release workflow does the rest.
+# Call it on every push to the default branch:
 #
 #   on:
 #     push:
@@ -11,26 +13,28 @@ name: release pr
 #       uses: rewire-run/actions/.github/workflows/release-pr.yaml@v1
 #       secrets: { ... }
 #
-# Each run does exactly one of two things:
+# Each run asks git-cliff for the next version from the commits since the latest
+# tag, then:
 #
-# - The Cargo version has no tag yet: a release PR (or a hand bump) just merged.
-#   Push an annotated `vX.Y.Z` tag on that commit, and the repository's own
-#   tag-triggered release workflow takes it from there. Nothing here builds or
-#   publishes.
-# - Otherwise: ask git-cliff for the next version from the commits since the
-#   latest tag. If there is one, rebuild the release branch from scratch on top
-#   of this commit (bump the workspace version, refresh Cargo.lock) and open or
-#   update the PR. If there is nothing to bump, stop.
+# - Nothing moves the version: stop.
+# - The Cargo version is already there: a bump merged and is waiting for its
+#   tag. Commits that do not call for more ride along when it is tagged.
+# - Otherwise: rebuild the bump branch from scratch on top of this commit (bump
+#   the workspace version, refresh Cargo.lock) and update the open bump PR, or
+#   open one. There is never more than one.
 #
-# Everything that writes is done with the release App's token, not GITHUB_TOKEN:
-# a push made with GITHUB_TOKEN starts no workflows, so the release PR would get
-# no CI and the tag would never trigger the release.
+# In the first two cases an open bump PR no longer proposes anything, so it is
+# closed with a comment saying why, and its branch deleted.
+#
+# Nothing here tags, builds or publishes. Writes use the App's token, not
+# GITHUB_TOKEN: a push made with GITHUB_TOKEN starts no workflows, so the bump
+# PR would get no CI.
 
 on:
   workflow_call:
     inputs:
       branch:
-        description: Branch the release PR is built on. Force-pushed on every run.
+        description: Branch the bump PR is built on. Force-pushed on every run.
         type: string
         default: rewire/release
       private-repositories:
@@ -42,7 +46,7 @@ on:
         default: ""
     secrets:
       RELEASE_APP_ID:
-        description: App that authors the release PR and pushes the tag. Needs Contents and Pull requests write.
+        description: App that authors the bump PR. Needs Contents and Pull requests write.
         required: true
       RELEASE_APP_PRIVATE_KEY:
         required: true
@@ -69,7 +73,7 @@ jobs:
   release-pr:
     name: release-pr
     runs-on: ubuntu-latest
-    # Runs for the same repository queue rather than race on the branch or tag.
+    # Runs for the same repository queue rather than race on the branch.
     concurrency:
       group: release-pr-${{ github.repository }}
       cancel-in-progress: false
@@ -111,7 +115,7 @@ jobs:
           git config user.name "${SLUG}[bot]"
           git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
 
-      - name: Tag or open the release PR
+      - name: Open, update or close the bump PR
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           # git-cliff reads it to link PRs in the notes.
@@ -128,30 +132,42 @@ jobs:
               else error("workspace members disagree on the version: \(.)") end')
           latest=$(git tag --list 'v*' --sort=-v:refname \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+          pr=$(gh pr list --head "${BRANCH}" --base "${BASE}" --state open \
+            --json number --jq '.[0].number // empty')
+
+          # Stop, closing a bump PR that no longer proposes anything. REST
+          # throughout: `gh pr edit` and friends still query classic Projects
+          # and can fail on the deprecation.
+          finish() {
+            echo "::notice::$1"
+            if [ -n "${pr}" ]; then
+              gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/comments" \
+                -f body="Closing: $1" >/dev/null
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${pr}" \
+                -f state=closed >/dev/null
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${BRANCH}" \
+                >/dev/null || true
+              echo "::notice::Closed bump PR #${pr}."
+            fi
+            exit 0
+          }
 
           if [ -z "${latest}" ]; then
-            echo "::notice::No vX.Y.Z tag yet. Tag the first release by hand."
-            exit 0
-          fi
-
-          if ! git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
-            newest=$(printf '%s\n%s\n' "${latest#v}" "${version}" | sort -V | tail -n1)
-            if [ "${newest}" != "${version}" ]; then
-              echo "::error::Cargo version ${version} is behind the latest tag ${latest} and has no tag of its own."
-              exit 1
-            fi
-            git tag -a "v${version}" -m "v${version}" "${GITHUB_SHA}"
-            git push origin "v${version}"
-            echo "::notice::Tagged v${version} on ${GITHUB_SHA}."
-            exit 0
+            finish "No vX.Y.Z tag yet. Tag the first release by hand."
           fi
 
           # git-cliff prints the latest tag again, with a warning, when no
           # commit since it moves the version.
           next=$(git-cliff --bumped-version 2>/dev/null)
           if [ "${next}" = "${latest}" ]; then
-            echo "::notice::Nothing to release since ${latest}."
-            exit 0
+            finish "Nothing to release since ${latest}."
+          fi
+
+          # A merged bump leaves Cargo ahead of the latest tag until someone
+          # tags it. Propose again only once the commits call for more.
+          highest=$(printf '%s\n%s\n' "${next#v}" "${version}" | sort -V | tail -n1)
+          if [ "${highest}" = "${version}" ]; then
+            finish "${BASE} is already at v${version}, waiting for its tag. Push v${version} to release it."
           fi
 
           git switch -C "${BRANCH}"
@@ -162,7 +178,7 @@ jobs:
 
           notes=$(git-cliff --unreleased --tag "${next}" --strip all)
           {
-            echo "Releases \`${next}\` (from \`${latest}\`). Merging pushes the tag, and the tag runs this repository's release workflow."
+            echo "Bumps the version to \`${next}\` (from \`v${version}\`). Merging does not release: push the \`${next}\` tag when you want to ship, and the tag runs this repository's release workflow."
             echo
             echo "${notes}"
             echo
@@ -170,11 +186,12 @@ jobs:
           } > "${RUNNER_TEMP}/body.md"
 
           title="chore(release): prepare for ${next}"
-          pr=$(gh pr list --head "${BRANCH}" --base "${BASE}" --state open \
-            --json number --jq '.[0].number // empty')
           if [ -n "${pr}" ]; then
-            gh pr edit "${pr}" --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${pr}" \
+              -f title="${title}" -F body=@"${RUNNER_TEMP}/body.md" >/dev/null
+            echo "::notice::Updated bump PR #${pr} to ${next}."
           else
-            gh pr create --head "${BRANCH}" --base "${BASE}" \
-              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+            gh api "repos/${GITHUB_REPOSITORY}/pulls" -f title="${title}" \
+              -f head="${BRANCH}" -f base="${BASE}" \
+              -F body=@"${RUNNER_TEMP}/body.md" --jq '"::notice::Opened bump PR #\(.number) for '"${next}"'."'
           fi
