@@ -60,10 +60,10 @@ permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
-  # git-cliff's defaults are 1.0 semver: in 0.x a feat bumps the minor and a
-  # break bumps to 1.0. Cargo's semver, and how this org has tagged, is that
-  # below 1.0 a break bumps the minor and everything else the patch.
-  GIT_CLIFF__BUMP__FEATURES_ALWAYS_BUMP_MINOR: "false"
+  # Below 1.0 the minor is the breaking slot, as in Cargo's semver: a feat or
+  # a break bumps the minor, everything else the patch. git-cliff already
+  # bumps the minor on a feat; by default it takes a break to 1.0.
+  GIT_CLIFF__BUMP__FEATURES_ALWAYS_BUMP_MINOR: "true"
   GIT_CLIFF__BUMP__BREAKING_ALWAYS_BUMP_MAJOR: "false"
   # Every cliff.toml skips `chore(deps)`, and without this a skipped commit is
   # dropped even when breaking, so `chore(deps)!: move rustdds` bumped nothing.
