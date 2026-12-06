@@ -63,7 +63,7 @@ steps:
 | [`release-pr`](.github/workflows/release-pr.yaml) | Keep one PR open that bumps the version to the next release. Tagging stays manual. |
 
 `release-pr` runs on every push to the default branch. git-cliff picks the next version from Conventional Commits
-— below 1.0 a `!` bumps the minor and a `feat`, `fix`, `perf` or `revert` the patch, while whatever `cliff.toml`
+— below 1.0 a `feat` or a `!` bumps the minor and a `fix`, `perf` or `revert` the patch, while whatever `cliff.toml`
 skips (`ci`, `docs`, `chore`, ...) bumps nothing unless it carries a `!` — and the workflow keeps one PR open that
 bumps the workspace version and `Cargo.lock`. Merging it only bumps the version: push the `vX.Y.Z` tag when you want to release, and the
 repository's own tag-triggered release workflow does the rest. Until then, commits that do not call for a higher
