@@ -44,6 +44,10 @@ on:
           Cargo.lock resolves the whole dependency graph.
         type: string
         default: ""
+      runs-on:
+        description: Runner label for the job, such as a Blacksmith runner.
+        type: string
+        default: ubuntu-latest
     secrets:
       RELEASE_APP_ID:
         description: App that authors the bump PR. Needs Contents and Pull requests write.
@@ -72,7 +76,7 @@ env:
 jobs:
   release-pr:
     name: release-pr
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs-on }}
     # Runs for the same repository queue rather than race on the branch.
     concurrency:
       group: release-pr-${{ github.repository }}
