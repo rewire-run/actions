@@ -9,7 +9,7 @@ name: release pr
 #     push:
 #       branches: [main]
 #   jobs:
-#     release-pr:
+#     pr:
 #       uses: rewire-run/actions/.github/workflows/release-pr.yaml@v1
 #       secrets: { ... }
 #
@@ -75,7 +75,7 @@ env:
 
 jobs:
   release-pr:
-    name: release-pr
+    name: update
     runs-on: ${{ inputs.runs-on }}
     # Runs for the same repository queue rather than race on the branch.
     concurrency:

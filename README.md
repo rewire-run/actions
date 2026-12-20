@@ -80,7 +80,7 @@ on:
 permissions: {}
 
 jobs:
-  release-pr:
+  pr:
     uses: rewire-run/actions/.github/workflows/release-pr.yaml@v2
     with:
       private-repositories: rustdds # only if cargo needs private git deps
