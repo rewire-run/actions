@@ -5,18 +5,10 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/rewire-run/actions/actions/workflows/ci.yaml">
-    <img alt="CI" src="https://github.com/rewire-run/actions/actions/workflows/ci.yaml/badge.svg">
-  </a>
-  <a href="https://github.com/rewire-run/actions/tags">
-    <img alt="Version" src="https://img.shields.io/github/v/tag/rewire-run/actions?sort=semver&label=version&color=green">
-  </a>
-  <a href="https://github.com/rewire-run/actions/blob/main/LICENSE">
-    <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue">
-  </a>
-  <a href="https://pixi.sh">
-    <img alt="Powered by" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json">
-  </a>
+  <a href="https://github.com/rewire-run/actions/actions/workflows/ci.yaml"><img alt="CI" src="https://github.com/rewire-run/actions/actions/workflows/ci.yaml/badge.svg"></a>
+  <a href="https://github.com/rewire-run/actions/tags"><img alt="Version" src="https://img.shields.io/github/v/tag/rewire-run/actions?sort=semver&label=version&color=green"></a>
+  <a href="https://github.com/rewire-run/actions/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="https://pixi.sh"><img alt="Powered by" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/prefix-dev/pixi/main/assets/badge/v0.json"></a>
 </p>
 
 # GitHub Actions for [rewire.run](https://rewire.run)
